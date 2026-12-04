@@ -820,6 +820,24 @@ def set_state(**kw):
         scan_state.update(kw)
 
 
+def legacy_added(entry, st, now):
+    """Bessere Schätzung des Hinzufügedatums für Einträge aus älteren Versionen.
+
+    Früher galt das Änderungsdatum der Datei – das behält der Finder beim Kopieren aber bei.
+    Das Cover wurde dagegen geladen, als der Film zum ersten Mal eingelesen wurde."""
+    t = None
+    for name in (entry.get("poster") if entry.get("kind", "movie") == "movie" else None, entry.get("still")):
+        if name:
+            try:
+                t = os.path.getmtime(os.path.join(IMG_DIR, name))
+                break
+            except OSError:
+                pass
+    if t is None:
+        t = max(st.st_mtime, st.st_ctime)               # ctime = Zeitpunkt des Kopierens
+    return max(entry.get("added") or 0, min(t, now))
+
+
 def new_movie_entry(fid, rel, added):
     title, year = guess(rel)
     return {"id": fid, "kind": "movie", "title": title, "year": year, "guess_title": title,
@@ -893,6 +911,16 @@ def run_scan():
             old_shows = dict(library.get("shows", {}))
         infos = classify_all(found, old_shows)
 
+        # „Hinzugefügt“ = wann die Filmothek die Datei zum ersten Mal gesehen hat.
+        # Nur beim allerersten Einlesen gibt es nichts Besseres als das Dateidatum.
+        now = time.time()
+        first_scan = not old
+        found_ids = {make_id(rel) for rel, _ in found}
+        vanished = {}                                    # verschobene/umbenannte Ordner wiedererkennen
+        for fid, e in old.items():
+            if fid not in found_ids and e.get("file"):
+                vanished[(e["file"].lower(), e.get("size"))] = e
+
         new, shows = {}, {}
         for rel, st in found:
             fid = make_id(rel)
@@ -900,17 +928,31 @@ def run_scan():
             kind = "episode" if info else "movie"
             sig = [info["show_key"], info["season"], info["episode"], info["ep_title"]] if info else None
             entry = old.get(fid)
+            added = None
+            if entry is None:
+                moved = vanished.pop((os.path.basename(rel).lower(), st.st_size), None)
+                if moved is not None:
+                    added = moved.get("added")
+                    if moved.get("kind", "movie") == kind and moved.get("sig") == sig:
+                        entry = dict(moved, id=fid)      # nur verschoben: alle Infos behalten
+            if entry is not None and entry.get("added_v") != 2:
+                entry["added"] = legacy_added(entry, st, now)
+                entry["added_v"] = 2
             if entry is not None and (entry.get("kind", "movie") != kind or entry.get("sig") != sig):
+                added = entry.get("added")
                 entry = None                             # Einordnung hat sich geändert -> neu
             if entry is None:
+                if added is None:
+                    added = min(max(st.st_mtime, st.st_ctime), now) if first_scan else now
                 if info:
-                    entry = {"id": fid, "kind": "episode", "added": st.st_mtime, "sig": sig,
+                    entry = {"id": fid, "kind": "episode", "added": added, "sig": sig,
                              "show_key": info["show_key"], "c_season": info["season"],
                              "c_episode": info["episode"], "season": info["season"],
                              "episode": info["episode"], "ep_title_guess": info["ep_title"],
                              "title": info["ep_title"] or os.path.splitext(os.path.basename(rel))[0]}
                 else:
-                    entry = new_movie_entry(fid, rel, st.st_mtime)
+                    entry = new_movie_entry(fid, rel, added)
+                entry["added_v"] = 2
             entry.pop("last_played", None)
             entry["rel"] = rel
             entry["file"] = os.path.basename(rel)
@@ -970,7 +1012,7 @@ def run_scan():
                             library["shows"][sh["key"]] = {"key": sh["key"], "rejected": True}
                             for e in eps:
                                 fresh = new_movie_entry(e["id"], e["rel"], e.get("added"))
-                                fresh.update(rel=e["rel"], file=e["file"], size=e["size"])
+                                fresh.update(rel=e["rel"], file=e["file"], size=e["size"], added_v=2)
                                 new[e["id"]] = fresh
                                 movie_jobs.append(fresh)
                 set_state(total=total)

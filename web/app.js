@@ -222,10 +222,14 @@ function stillHTML(e) {
     : phHTML(label, hue(e.show_key));
 }
 
+const NEW_DAYS = 14;
+const isNew = f => !f.last_played && f.added && (Date.now() / 1000 - f.added) < NEW_DAYS * 86400;
+const newBadge = f => isNew(f) ? '<span class="new-badge">Neu</span>' : '';
+
 function tileHTML(f) {
   const meta = [f.year, runtimeText(f.runtime)].filter(Boolean).join(' · ');
   return `<button class="tile${f.last_played ? ' played' : ''}" data-id="${f.id}">
-    <div class="poster">${posterHTML(f)}</div>
+    <div class="poster">${posterHTML(f)}${newBadge(f)}</div>
     <div class="tile-title">${esc(f.title)}</div>
     <div class="tile-meta">${esc(meta) || '&nbsp;'}</div>
   </button>`;
@@ -234,7 +238,7 @@ function tileHTML(f) {
 function epTileHTML(e) {
   const meta = [(e.air_date || '').slice(0, 4), runtimeText(e.runtime)].filter(Boolean).join(' · ');
   return `<button class="tile ep${e.last_played ? ' played' : ''}" data-id="${e.id}">
-    <div class="poster wide">${stillHTML(e)}</div>
+    <div class="poster wide">${stillHTML(e)}${newBadge(e)}</div>
     <div class="tile-title">${esc(epLabel(e))}</div>
     <div class="tile-meta">${esc(meta) || '&nbsp;'}</div>
   </button>`;
@@ -259,10 +263,11 @@ function groupHTML(it) {
   } else {
     count = [plural(it.films.length, 'Film', 'Filme'), yearsText(it.key.minYear, it.key.maxYear)].filter(Boolean).join(' · ');
   }
+  const newCount = (isShow ? it.eps : it.films).filter(isNew).length;
   const head = `<div class="series-head">
     <button class="disclose" data-toggle="${esc(it.id)}" aria-expanded="${open}" title="${open ? 'Zuklappen' : 'Aufklappen'}">
       ${CHEVRON}<span class="series-badge">${isShow ? 'Serie' : 'Filmreihe'}</span>
-      <h3>${esc(name)}</h3><span class="series-count">${esc(count)}</span>
+      <h3>${esc(name)}</h3><span class="series-count">${esc(count)}</span>${newCount ? `<span class="new-badge inline">${newCount} neu</span>` : ''}
     </button>
     ${isShow ? `<button class="btn small" data-show="${esc(it.id)}">Infos zur Serie</button>` : ''}
   </div>`;
